@@ -29,6 +29,7 @@ const ui = (() => {
     ["已打开并核对 Windows 记事本（notepad.exe）", "Opened and verified Windows Notepad (notepad.exe)"],
     ["你按了两次 Esc，已全部停止", "Stopped by double Esc"],
     ["本次未执行鼠标、键盘或控件操作", "No mouse, keyboard or control actions were performed."],
+    ["操作已执行（离线判断模型未核对最终画面）", "Actions executed (offline decider could not verify the final screen)."],
     ["共享整个主屏幕", "Entire primary display"], ["刚刚录制的语音指令", "The voice request you just recorded"],
     ["接管", "Drive"], ["后台", "Background"],
     ["上一个任务还在进行，先停止它", "Stop the current task first."],

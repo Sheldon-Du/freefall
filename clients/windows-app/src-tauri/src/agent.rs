@@ -425,11 +425,13 @@ fn run_task(
         if c.stopped() {
             break Ok("你按了两次 Esc，已全部停止".to_string());
         }
-        if let Some(Ok(_)) = &end
-            && opts.mode == Mode::Drive
-            && !seen.acted
-        {
-            break Ok("本次未执行鼠标、键盘或控件操作".into());
+        if let Some(end_result) = &end {
+            if opts.mode == Mode::Drive && !seen.acted && (end_result.is_ok() || seen.unverified) {
+                break Ok("本次未执行鼠标、键盘或控件操作".into());
+            }
+            if opts.mode == Mode::Drive && seen.acted && seen.unverified {
+                break Ok("操作已执行（离线判断模型未核对最终画面）".into());
+            }
         }
         if let Some(end) = end {
             break end;
@@ -496,6 +498,7 @@ struct Seen {
     log: usize,
     task_active: bool,
     acted: bool,
+    unverified: bool,
     lines: std::collections::HashMap<String, String>,
 }
 
@@ -538,6 +541,12 @@ impl Seen {
             // An error before any task started (no transcript, no key):
             // nothing will run, so the run ends with it.
             BrainEvent::Error(e) if !self.task_active => Some(Err(format!("{}: {}", e.code, e.message))),
+            BrainEvent::Error(e) => {
+                if e.code == "unverified" {
+                    self.unverified = true;
+                }
+                None
+            }
             _ => None,
         }
     }

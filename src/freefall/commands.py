@@ -1175,8 +1175,8 @@ def model_space(model: str) -> str:
     name = re.split(r"[/\\]", model)[-1]
     if re.match(r"(?:qwen3-vl|qwen3\.5|holo-?3(?:\.\d+)?)(?:$|[:-])", name):
         return NORM1000
-    if re.search(r"(?:^|[^a-z0-9])qwen(?:3\.[5-9]|[4-9])", name) or re.search(
-        r"[/\\]qwen(?:3\.[5-9]|[4-9])", model
+    if re.search(r"(?:^|[^a-z0-9])qwen(?:3\.[5-9]|[4-9])(?:$|[^0-9])", name) or re.search(
+        r"[/\\]qwen(?:3\.[5-9]|[4-9])(?:$|[^0-9])", model
     ):
         return NORM1000
     return NORM1000 if "gemini" in model else PIXELS
