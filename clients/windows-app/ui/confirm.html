@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Freefall 确认</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    html, body { background: var(--panel); }
+    body { padding: 14px 16px; border: 1px solid #ff6a35; border-radius: 0; }
+    h3 { margin: 0 0 8px; font-size: 14px; }
+    .summary { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; flex: 1; min-height: 0; }
+    #notice { font-size: 13px; color: var(--warn); margin: 8px 0 0; }
+    .countdown { flex-shrink: 0; }
+    .actions { justify-content: flex-end; }
+    .actions button { padding-inline: 10px; }
+  </style>
+</head>
+<body>
+  <h3 id="title">Freefall 操作确认</h3>
+  <p id="summary" class="summary"></p>
+  <p id="notice"></p>
+  <div class="countdown"><div id="bar"></div></div>
+  <div class="actions">
+    <button id="no" class="ghost">拒绝</button>
+    <button id="steps" class="ghost hidden">逐步确认</button>
+    <button id="yes" class="primary">允许</button>
+  </div>
+  <script src="zh-TW.js"></script>
+  <script src="locale.js"></script>
+  <script src="confirm.js"></script>
+</body>
+</html>

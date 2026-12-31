@@ -1,4 +1,6 @@
 .venv/
+.venv*/
+dist-win-zh/
 __pycache__/
 *.pyc
 .env

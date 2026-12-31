@@ -119,6 +119,16 @@ impl Line {
     }
 }
 
+/// The numbers after the verb (drawing lines), quoted text left out.
+pub fn numbers(line: &str) -> Vec<f64> {
+    let rest = line.trim().split_once(char::is_whitespace).map_or("", |(_, r)| r);
+    let unquoted = rest.split('"').step_by(2).collect::<Vec<_>>().join(" ");
+    tokens(&unquoted)
+        .filter_map(|t| t.parse::<f64>().ok())
+        .filter(|n| n.is_finite())
+        .collect()
+}
+
 /// Arguments, separated by spaces or commas.
 fn tokens(rest: &str) -> impl Iterator<Item = &str> {
     rest.split(|c: char| c.is_whitespace() || c == ',')
@@ -407,7 +417,9 @@ pub fn parse(line: &str) -> Result<Line, String> {
             }
             Line::Open { target }
         }
-        "inspect" | "say" | "done" | "note" | "task" | "point" => Line::NoInput { verb: verb.into() },
+        "inspect" | "say" | "done" | "note" | "task" | "point" | "circle" | "arrow" | "highlight" | "clear" => {
+            Line::NoInput { verb: verb.into() }
+        }
         "" => return Err("empty line".into()),
         other => return Err(format!("unknown verb {other}")),
     })

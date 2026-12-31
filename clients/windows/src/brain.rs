@@ -128,6 +128,11 @@ impl StartedBrain {
         lines.iter().filter(|l| l.starts_with("note:")).cloned().collect()
     }
 
+    /// Everything the brain printed so far (the last lines kept).
+    pub fn lines(&self) -> Vec<String> {
+        self.output.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// When the brain has exited during the run: why, with its output.
     pub fn exited(&mut self) -> Option<String> {
         let status = self.child.try_wait().ok().flatten()?;

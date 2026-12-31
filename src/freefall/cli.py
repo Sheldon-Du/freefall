@@ -132,6 +132,7 @@ def _key_vendor(spec: str) -> str | None:
         "ollama",
         "lmstudio",
         "vllm",
+        "locmodel",
         "openai-compatible",
         "whisper-local",
         "chatgpt",
@@ -451,7 +452,7 @@ async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
         httpx.AsyncClient(timeout=local_timeout, trust_env=False, transport=transport) as local_c,
         httpx.AsyncClient(timeout=0.5, transport=transport) as remote_c,
     ):
-        for vendor in ("ollama", "lmstudio", "vllm"):
+        for vendor in ("ollama", "lmstudio", "vllm", "locmodel"):
             try:
                 url = cfg.base_url(vendor)
             except ValueError as exc:
@@ -476,6 +477,7 @@ LOCAL_SERVERS = {
     "ollama": ("Ollama", "ollama serve"),
     "lmstudio": ("LM Studio", "start the server in LM Studio"),
     "vllm": ("vLLM", "vllm serve <model>"),
+    "locmodel": ("LocModel", "start a model in LocModel (locmodel.com)"),
 }
 
 
@@ -2232,8 +2234,24 @@ def exit_with_app(stdin=None) -> None:
 
     def watch():
         try:
-            while read(4096):
-                pass
+            if stdin is None and sys.platform == "win32":
+                # A blocking stdin read can stall OpenBLAS during DLL loading
+                # and then every import on the server (including the first JPEG).
+                # The parent owns the write end. Never wait inside a pipe read.
+                import _winapi
+                import msvcrt
+
+                handle = msvcrt.get_osfhandle(fd)
+                while True:
+                    available, _ = _winapi.PeekNamedPipe(handle, 0)
+                    if available:
+                        if not os.read(fd, min(available, 4096)):
+                            break
+                    else:
+                        time.sleep(0.2)
+            else:
+                while read(4096):
+                    pass
         except (OSError, ValueError):
             pass
         os.kill(os.getpid(), signal.SIGTERM)

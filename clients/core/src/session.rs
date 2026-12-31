@@ -31,6 +31,8 @@ pub struct ClientConfig {
     pub scope: CaptureScope,
     pub drive_consent: bool,
     pub confirm: ConfirmPolicy,
+    /// Brain-side confirmation preference for this session only.
+    pub confirmations: Option<bool>,
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
     pub platform: Option<String>,
@@ -43,6 +45,43 @@ pub struct ClientConfig {
     pub hide_password_managers: bool,
 }
 
+/// What the client is about to do on screen, in global points (physical
+/// pixels on Windows), for an overlay that shows it. Never sent anywhere.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Overlay {
+    /// The pointer line's point, or a `point X Y` line.
+    Point {
+        cmd_id: String,
+        line: String,
+        x: f64,
+        y: f64,
+    },
+    Circle {
+        x: f64,
+        y: f64,
+        r: f64,
+    },
+    Arrow {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+    },
+    Highlight {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    },
+    Clear,
+}
+
+/// Asks the user about a `confirm.request`; true approves. A UI blocks here
+/// until the user answers or the countdown runs out (a denial).
+pub type Confirmer = Box<dyn FnMut(&ConfirmRequest) -> bool>;
+/// Receives what the overlay shows.
+pub type Observer = Box<dyn FnMut(Overlay)>;
+
 impl ClientConfig {
     pub fn new(client_name: &str) -> Self {
         ClientConfig {
@@ -51,6 +90,7 @@ impl ClientConfig {
             scope: CaptureScope::FullScreen { display: 1 },
             drive_consent: false,
             confirm: ConfirmPolicy::Deny,
+            confirmations: None,
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
             hide_password_managers: true,
@@ -284,6 +324,9 @@ pub struct Client<T: Transport> {
     pub results: Vec<CommandResult>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
+    confirmer: Option<Confirmer>,
+    observer: Option<Observer>,
+    audio_seq: u32,
     /// The id of the last command this client ran (`ax_focus.after_cmd`).
     last_ran: Option<String>,
     /// When it ran, and whether the focus read since was sent once that long
@@ -340,6 +383,9 @@ impl<T: Transport> Client<T> {
             labels: Vec::new(),
             results: Vec::new(),
             refusals: Vec::new(),
+            confirmer: None,
+            observer: None,
+            audio_seq: 0,
             last_ran: None,
             last_ran_at: None,
             focus_settled: true,
@@ -372,6 +418,41 @@ impl<T: Transport> Client<T> {
 
     pub fn stopped(&self) -> bool {
         self.stopped
+    }
+
+    /// Ask the user about every `confirm.request` (a UI); without one the
+    /// static policy answers.
+    pub fn set_confirmer(&mut self, confirmer: Confirmer) {
+        self.confirmer = Some(confirmer);
+    }
+
+    /// Report pointer targets and v1 drawings, in global points.
+    pub fn set_observer(&mut self, observer: Observer) {
+        self.observer = Some(observer);
+    }
+
+    /// Push-to-talk audio: PCM16 little endian, 24 kHz mono.
+    pub fn send_audio(&mut self, pcm: &[u8]) -> Result<(), String> {
+        if pcm.is_empty() {
+            return Ok(());
+        }
+        if pcm.len() % 2 != 0 {
+            return Err("PCM16 needs an even byte count".into());
+        }
+        self.audio_seq += 1;
+        let frame = media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, pcm);
+        self.t.send_binary(frame)
+    }
+
+    /// The user let go of the talk key: the brain transcribes what it got.
+    pub fn end_audio(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_AUDIO_END, &json!({}))
+    }
+
+    fn observe(&mut self, o: Overlay) {
+        if let Some(f) = self.observer.as_mut() {
+            f(o);
+        }
     }
 
     fn record_action(&mut self) {
@@ -431,6 +512,7 @@ impl<T: Transport> Client<T> {
             target_app,
             capabilities,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            confirmations: self.cfg.confirmations,
             platform: self.cfg.platform.clone(),
             owner_nonce: None,
             owner_proof: None,
@@ -673,7 +755,12 @@ impl<T: Transport> Client<T> {
                 self.run_queue()?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
+                let approved = !self.stopped
+                    && match self.confirmer.as_mut() {
+                        Some(ask) => ask(r),
+                        None => self.cfg.confirm == ConfirmPolicy::Approve,
+                    }
+                    && !self.stopped;
                 // The summary is the line asked about: a typed value prints as its length.
                 self.log
                     .push(without_typed_text(&format!("confirm {:?}: {}", approved, r.summary)));
@@ -782,8 +869,24 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if let Line::NoInput { verb } = &line
+            && let Some(drawn) = self.draw(c, verb)
+        {
+            return drawn;
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
+        }
+        if let Some((px, py)) = line.point()
+            && let Some(m) = self.mapping_for(c)
+            && let Ok((x, y)) = m.to_global(px, py)
+        {
+            self.observe(Overlay::Point {
+                cmd_id: c.cmd_id.clone(),
+                line: c.line.clone(),
+                x,
+                y,
+            });
         }
         let target = self.binding();
         safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
@@ -881,6 +984,59 @@ impl<T: Transport> Client<T> {
     /// under the point, not on a bound target.
     fn checks_frame_layout(&self) -> bool {
         self.cfg.mode == Mode::Drive && self.binding().is_none()
+    }
+
+    fn mapping_for(&self, c: &WireCommand) -> Option<Mapping> {
+        let seq = c.frame_seq.or(c.seq);
+        match seq {
+            Some(seq) => self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m),
+            None => self.frames.back().map(|(_, m)| *m),
+        }
+    }
+
+    /// `point X Y` and the v1 drawing lines (circle, arrow, highlight, clear):
+    /// shown on the overlay, nothing posted. None for every other verb.
+    fn draw(&mut self, c: &WireCommand, verb: &str) -> Option<Result<Value, String>> {
+        if !matches!(verb, "point" | "circle" | "arrow" | "highlight" | "clear") {
+            return None;
+        }
+        if verb == "clear" {
+            self.observe(Overlay::Clear);
+            return Some(Ok(json!({ "via": "overlay" })));
+        }
+        let nums = lines::numbers(&c.line);
+        let Some(m) = self.mapping_for(c) else {
+            return Some(Ok(json!({ "via": "noop" })));
+        };
+        let g = |x: f64, y: f64| m.to_global(x.round() as i64, y.round() as i64).ok();
+        let sx = m.region[2] / m.frame[0].max(1) as f64;
+        let shape = match (verb, nums.as_slice()) {
+            ("point", [x, y, ..]) => g(*x, *y).map(|(x, y)| Overlay::Point {
+                cmd_id: c.cmd_id.clone(),
+                line: c.line.clone(),
+                x,
+                y,
+            }),
+            ("circle", [x, y, r, ..]) => g(*x, *y).map(|(x, y)| Overlay::Circle { x, y, r: r * sx }),
+            ("arrow", [x1, y1, x2, y2, ..]) => match (g(*x1, *y1), g(*x2, *y2)) {
+                (Some((x1, y1)), Some((x2, y2))) => Some(Overlay::Arrow { x1, y1, x2, y2 }),
+                _ => None,
+            },
+            ("highlight", [x, y, w, h, ..]) => g(*x, *y).map(|(gx, gy)| Overlay::Highlight {
+                x: gx,
+                y: gy,
+                w: w * sx,
+                h: h * m.region[3] / m.frame[1].max(1) as f64,
+            }),
+            _ => None,
+        };
+        match shape {
+            Some(s) => {
+                self.observe(s);
+                Some(Ok(json!({ "via": "overlay" })))
+            }
+            None => Some(Ok(json!({ "via": "noop" }))),
+        }
     }
 
     fn post(

@@ -216,6 +216,14 @@ def models_root() -> Path:
     return Path.home() / ".freefall/models"
 
 
+def hf_endpoint() -> str:
+    """Where model files come from: Hugging Face, or a mirror of it named in
+    FREEFALL_HF_ENDPOINT (https only). Every file is still checked against
+    its pinned SHA-256, so a mirror cannot change what is installed."""
+    url = os.environ.get("FREEFALL_HF_ENDPOINT", "").strip().rstrip("/")
+    return url if url.startswith("https://") else "https://huggingface.co"
+
+
 def model_dir(spec: str) -> Path:
     return models_root() / MODELS[spec].folder
 
@@ -471,7 +479,7 @@ def install(
                 ok = any(p.is_file() and p.stat().st_size == size and save(read(p)) for p in sources)
                 for revision in () if ok else revisions:
                     with connect().stream(
-                        "GET", f"https://huggingface.co/{model.repo}/resolve/{revision}/{remote}"
+                        "GET", f"{hf_endpoint()}/{model.repo}/resolve/{revision}/{remote}"
                     ) as resp:
                         if resp.status_code == 404:
                             gone += 1

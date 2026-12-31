@@ -1169,9 +1169,14 @@ def coordinate_space(provider, override: str | None = None) -> str:
 def model_space(model: str) -> str:
     """Convention by model id, for adapters that serve many vendors' models."""
     model = model.lower()
-    # Qwen3-VL, Qwen3.5 and Holo3 (H Company's Qwen3.5 fine-tune, e.g.
-    # holo-3.1) point on a 0-1000 grid. Qwen2.5-VL uses pixels.
-    name = model.rsplit("/", 1)[-1]
+    # Qwen3-VL, Qwen3.5+ and Holo3 (H Company's Qwen3.5 fine-tune, e.g.
+    # holo-3.1) point on a 0-1000 grid. Qwen2.5-VL uses pixels. A local server
+    # (llama.cpp, LocModel) may name the model by its file path, \ included.
+    name = re.split(r"[/\\]", model)[-1]
     if re.match(r"(?:qwen3-vl|qwen3\.5|holo-?3(?:\.\d+)?)(?:$|[:-])", name):
+        return NORM1000
+    if re.search(r"(?:^|[^a-z0-9])qwen(?:3\.[5-9]|[4-9])(?:$|[^0-9])", name) or re.search(
+        r"[/\\]qwen(?:3\.[5-9]|[4-9])(?:$|[^0-9])", model
+    ):
         return NORM1000
     return NORM1000 if "gemini" in model else PIXELS

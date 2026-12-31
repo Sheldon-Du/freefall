@@ -40,6 +40,8 @@ _MAC_SHORTCUTS = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return."""
 # Off macOS the shortcut key is ctrl; `cmd` (alias win) is the Windows or Super key.
 _WINDOWS_SHORTCUTS = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
+- For an action request, emit the actual command first. A summary does not perform an action. Check Confirmed commands before claiming success. If blocked, explain with say instead of claiming completion.
+- On Windows, 记事本 or Notepad means Microsoft Windows Notepad (notepad.exe). Notepad++ is a different app. If needed, search Start for "notepad.exe", inspect the result and verify its exact name before opening it. Never select Notepad++ unless explicitly requested. Verify the editor before typing.
 - On this computer ctrl is the shortcut key. win (also called cmd) is the Windows key: press it alone, never in a shortcut.
 - Use app menus by keyboard, never by clicking the menu bar: press the item's shortcut (ctrl+o, ctrl+s), or press alt to reach the menu bar, then the arrow keys and return.
 - Use ctrl+c and ctrl+v for the clipboard. press del removes the next character, press backspace the previous one.
@@ -106,6 +108,14 @@ How to work:
 
 LANGUAGE_PROMPT = """
 Language: the user speaks {name}. Read the task and what they say in {name}. Command words stay in English exactly as listed above; text you type follows the task as the user said it, and say, done and label text is in {name}.
+"""
+
+_ZH_CN_LANGUAGE_PROMPT = """
+Language: the user interface is Simplified Chinese (简体中文). Read the task and what they say in Chinese. Command words stay in English exactly as listed above; text you type follows the task as the user said it, and every say, answer, done, and overlay label text MUST be written in natural, concise Simplified Chinese (简体中文).
+"""
+
+_ZH_TW_LANGUAGE_PROMPT = """
+Language: the user interface is Traditional Chinese (繁體中文). Read the task and what they say in Chinese. Command words stay in English exactly as listed above; text you type follows the task as the user said it, and every say, answer, done, and overlay label text MUST be written in natural, concise Traditional Chinese (繁體中文).
 """
 
 
@@ -300,6 +310,11 @@ Your own drawings (orange outlines, arrows, numbered badges, labels and cards wi
 def _language_hint(language: str) -> str:
     if not language:
         return ""
+    norm = language.strip().lower().replace("_", "-")
+    if norm in ("zh-cn", "zh-hans"):
+        return _ZH_CN_LANGUAGE_PROMPT
+    if norm in ("zh-tw", "zh-hant", "zh-hk"):
+        return _ZH_TW_LANGUAGE_PROMPT
     from ..audio.stt import language_name
 
     return LANGUAGE_PROMPT.format(name=language_name(language))

@@ -18,6 +18,8 @@ def test_local_servers_requires_200_openai_json_and_skips_loopback_proxy(monkeyp
             return httpx.Response(403, text="proxy denied")
         if port == 8000:
             return httpx.Response(200, text="<html>not an openai server</html>")
+        if port == 8686:
+            return httpx.Response(200, json={"object": "list", "data": [{"id": "qwen3.6-vl"}]})
         raise AssertionError(f"unexpected port {port}")
 
     cfg = Config()
@@ -25,6 +27,7 @@ def test_local_servers_requires_200_openai_json_and_skips_loopback_proxy(monkeyp
     assert status["ollama"] == f"reachable at {cfg.base_url('ollama')} (1 models)"
     assert status["lmstudio"] == f"HTTP 403 ({cfg.base_url('lmstudio')})"
     assert status["vllm"] == f"unexpected response ({cfg.base_url('vllm')})"
+    assert status["locmodel"] == f"reachable at {cfg.base_url('locmodel')} (1 models)"
 
 
 def test_local_servers_loopback_does_not_hit_proxy(monkeypatch):
@@ -78,7 +81,7 @@ def test_local_servers_sends_bearer_auth_when_ollama_api_key_is_set(monkeypatch)
 
 def test_local_servers_give_a_slow_loopback_list_time_but_keep_closed_ports_and_remotes_fast(monkeypatch):
     # public #1838: Ollama with ~200 models sends /v1/models in over 2 s.
-    for vendor in ("ollama", "lmstudio", "vllm"):
+    for vendor in ("ollama", "lmstudio", "vllm", "locmodel"):
         monkeypatch.delenv(f"FREEFALL_{vendor.upper()}_BASE_URL", raising=False)
     seen: dict[str, dict] = {}
 
@@ -91,7 +94,7 @@ def test_local_servers_give_a_slow_loopback_list_time_but_keep_closed_ports_and_
     asyncio.run(_local_servers(cfg, transport=httpx.MockTransport(handler)))
     remote = "gpu-box.example:8000"
     loopback = {host: t for host, t in seen.items() if host != remote}
-    assert len(loopback) == 2 and remote in seen  # ollama and lmstudio on this Mac, vllm remote
+    assert len(loopback) == 3 and remote in seen  # ollama, lmstudio and locmodel on this computer, vllm remote
     for timeout in loopback.values():
         assert timeout["connect"] == 0.5  # a closed local port still fails fast
         assert timeout["read"] == 5.0
