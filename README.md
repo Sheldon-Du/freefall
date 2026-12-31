@@ -18,6 +18,9 @@
 
 <p align="center"><b>The #1 open-source alternative to OpenAI Skydive. Talk, it clicks.</b></p>
 
+> **Windows 简体中文桌面版（带我操作 / 混合模型 / 中文语音）**：请查看 **[README.zh-CN.md](README.zh-CN.md)**。  
+> 本分支基于上游 [`walidboulanouar/freefall`](https://github.com/walidboulanouar/freefall) v0.6.0（MIT）与 [`lingdujieshuo/freefall-windows`](https://github.com/lingdujieshuo/freefall-windows)（MIT）的 Tauri 2 Windows 桌面端架构移植增强。
+
 <p align="center">
   <img src="assets/freefall-hook-talk-small.gif" alt="Freefall in motion: you say what you want, and the Freefall companion flies to the right spot on screen and does it." width="420">
 </p>

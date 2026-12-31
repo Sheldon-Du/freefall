@@ -55,6 +55,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "lmstudio": "http://localhost:1234/v1",
     "vllm": "http://localhost:8000/v1",
     "openai-compatible": "http://localhost:8000/v1",
+    "locmodel": "http://127.0.0.1:8686/v1",
     # Local Whisper server for speech-to-text (README: Voice that stays on your Mac). Loopback only:
     # audio/stt.py refuses any other host.
     "whisper-local": "http://127.0.0.1:8178/v1",
@@ -82,6 +83,7 @@ FREEFALL_ENVS = {
     "FREEFALL_POINTER_GUARD_BOX": "pointer_guard_box",
     "FREEFALL_DEXTER_ALLOW_CLEARTEXT": "dexter_allow_cleartext",
     "FREEFALL_GATE_PROFILE": "gate_profile",
+    "FREEFALL_UI_LANG": "ui_language",
 }
 
 # Where Windows keeps the environment variables new processes get: the
@@ -148,6 +150,7 @@ CWD_CONFIG_ALLOWED = frozenset(
         "exclude_bundle_ids",
         # How speech is heard and when the live model answers.
         "stt_language",
+        "ui_language",
         "live_silence_ms",
         # Frames kept in memory and how a kept frame is encoded: neither
         # changes what is sent per turn or which frame a step reads.
@@ -410,6 +413,9 @@ class Config:
     # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
     # = detect. Sent to the transcription call and named in the planner prompt.
     stt_language: str = ""
+    # Optional desktop UI locale (e.g. "zh-CN", "zh-TW", "en"), also set via
+    # FREEFALL_UI_LANG. When set, reinforces natural replies in that language.
+    ui_language: str = ""
     partial_every_s: float = 1.0
     # Start transcribing in the pause before push to talk is released (or the
     # VAD closes an utterance), so the transcript is ready sooner

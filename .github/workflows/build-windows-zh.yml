@@ -1,0 +1,148 @@
+name: Build Freefall Windows ZH Desktop
+
+on:
+  push:
+    branches: [feat/windows-zh-desktop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-zh-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: "1.98.1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  CARGO_TERM_COLOR: never
+
+jobs:
+  python-tests:
+    name: Python 3.13 Brain Tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install Python brain (dev + local-stt) and run full pytest suite
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -e ".[dev,local-stt]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -p no:cacheprovider
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  build-windows-zh:
+    name: Windows ZH Desktop (Rust + Tauri 2 + Portable ZIP + NSIS Setup)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Rust toolchain (pinned MSVC)
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --no-self-update
+          rustup default $env:RUST_TOOLCHAIN
+          rustc --version
+          cargo --version
+
+      - name: Install Python brain for Rust E2E tests and run targeted Python checks
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -e ".[dev,local-stt]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -p no:cacheprovider tests/test_ui_language.py tests/test_locmodel_vendor.py tests/test_windows_msi_python.py tests/test_doctor_local_servers.py tests/test_cwd_config_limits_3204.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Rust workspace tests (clients/Cargo.toml --locked)
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: C:\ff-ws
+        run: |
+          $env:FREEFALL_PYTHON = (python -c "import sys; print(sys.executable)").Trim()
+          cargo test --workspace --locked --manifest-path clients/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage embedded Python 3.13 brain
+        shell: pwsh
+        run: |
+          clients/windows-app/scripts/build-brain.ps1 -HostPython python
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Tauri windows-app unit & brain_e2e tests
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: C:\ff-t
+        run: |
+          $bundled = (Resolve-Path "clients/windows-app/src-tauri/brain/python/python.exe").Path
+          $env:FREEFALL_PYTHON = $bundled
+          Write-Host "Testing windows-app against bundled brain: $bundled"
+          cargo test --manifest-path clients/windows-app/src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Tauri 2 release binary and NSIS setup installer
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: C:\ff-t
+        run: |
+          powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "clients\windows-app\scripts\build.ps1" -SkipBrain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package Portable ZIP, Setup EXE, and SHA256SUMS
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: C:\ff-t
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dist = Join-Path $PWD "dist-release"
+          $portableDir = Join-Path $dist "Freefall-Windows-ZH"
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+
+          $exe = Join-Path $env:CARGO_TARGET_DIR "release\freefall-desktop.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Release exe not found: $exe" }
+          Copy-Item -LiteralPath $exe -Destination (Join-Path $portableDir "freefall-desktop.exe") -Force
+          Copy-Item -LiteralPath "clients\windows-app\src-tauri\brain" -Destination (Join-Path $portableDir "brain") -Recurse -Force
+          Copy-Item -LiteralPath "README.zh-CN.md" -Destination (Join-Path $portableDir "README.zh-CN.md") -Force
+          Copy-Item -LiteralPath "LICENSE" -Destination (Join-Path $portableDir "LICENSE") -Force
+
+          $zipPath = Join-Path $dist "Freefall-Windows-ZH-portable.zip"
+          Compress-Archive -Path (Join-Path $portableDir "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
+
+          $nsisDir = Join-Path $env:CARGO_TARGET_DIR "release\bundle\nsis"
+          $setupSrc = @(Get-ChildItem -LiteralPath $nsisDir -Filter "*-setup.exe")
+          if ($setupSrc.Count -ne 1) { throw "Expected 1 NSIS setup exe in $nsisDir, found $($setupSrc.Count)" }
+          $setupPath = Join-Path $dist "Freefall-Windows-ZH-setup.exe"
+          Copy-Item -LiteralPath $setupSrc[0].FullName -Destination $setupPath -Force
+
+          $sums = @()
+          foreach ($f in @($zipPath, $setupPath)) {
+            $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLowerInvariant()
+            $sums += "$h  $(Split-Path -Leaf $f)"
+          }
+          $sumsPath = Join-Path $dist "SHA256SUMS.txt"
+          Set-Content -LiteralPath $sumsPath -Encoding ascii -Value $sums
+          Get-Content -LiteralPath $sumsPath
+
+      - name: Upload Windows ZH Desktop artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: freefall-windows-zh-dist
+          path: |
+            dist-release/Freefall-Windows-ZH-portable.zip
+            dist-release/Freefall-Windows-ZH-setup.exe
+            dist-release/SHA256SUMS.txt
+          if-no-files-found: error

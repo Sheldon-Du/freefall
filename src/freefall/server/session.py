@@ -1591,7 +1591,7 @@ class Session:
                 frames_per_turn=cfg.frames_per_turn,
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
-                language=cfg.stt_language,
+                language=cfg.ui_language.strip() or cfg.stt_language,
                 guide=guide,
                 platform=self.platform,
                 app_client=not self.local,
