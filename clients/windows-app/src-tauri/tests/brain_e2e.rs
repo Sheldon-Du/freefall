@@ -246,7 +246,7 @@ fn fake_locmodel(script_pending: Arc<std::sync::atomic::AtomicBool>) -> u16 {
                     let reply = if req.contains("MULTI_STEP_TEST")
                         && script_pending.swap(false, std::sync::atomic::Ordering::SeqCst)
                     {
-                        "press ctrl+return\npress ctrl+return\ndone \"ok\"\n"
+                        "press shift+delete\npress shift+delete\ndone \"ok\"\n"
                     } else {
                         "say \"本机模型收到\"\ndone \"ok\"\n"
                     };
@@ -324,7 +324,8 @@ fn locmodel_is_found_and_plans() {
     let evs = wait_finished(&agent, &events, id);
     assert!(finished(&evs, id).1.contains("未执行"), "{evs:#?}");
 
-    // The same two send shortcuts, always on fake input. A grant belongs
+    // Two confirmation-gated shortcuts (shift+delete; in v0.6.0 sends always ask
+    // even with confirmations=false), always on fake input. A grant belongs
     // to one task only. Declining the next task must stop before capture.
     let mut ids = std::collections::HashSet::new();
     for choice in [Approval::Allow, Approval::Deny, Approval::Stepwise] {
