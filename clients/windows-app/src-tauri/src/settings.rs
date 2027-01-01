@@ -250,6 +250,9 @@ impl Settings {
     /// the first hosted speech-to-text the user has a key for, then an
     /// on-device model. `local` is the best installed on-device model.
     pub fn stt_spec(&self, has_key: &dyn Fn(&str) -> bool, local: Option<&str>) -> String {
+        if self.stt == "local" {
+            return local.unwrap_or("off").to_string();
+        }
         if self.stt != "auto" {
             return self.stt.clone();
         }
@@ -415,6 +418,9 @@ mod tests {
         let mut local = Settings::default();
         assert_eq!(local.stt_spec(&deepseek, Some("whisper:turbo")), "whisper:turbo", "LocModel keeps voice here");
         assert_eq!(local.stt_spec(&deepseek, None), "off", "never a hosted service with a local planner");
+        local.stt = "local".into();
+        assert_eq!(local.stt_spec(&none, Some("whisper:turbo")), "whisper:turbo");
+        assert_eq!(local.stt_spec(&none, None), "off");
         local.stt = "deepseek:asr".into();
         assert_eq!(local.stt_spec(&none, None), "deepseek:asr", "unless the user picks one");
         s.stt = "whisper-local".into();

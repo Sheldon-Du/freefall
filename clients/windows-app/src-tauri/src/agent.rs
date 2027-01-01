@@ -96,6 +96,12 @@ pub enum Request {
     Text(String),
     /// PCM16 24 kHz mono chunks; the channel closing ends the utterance.
     Voice(Receiver<Vec<u8>>),
+    /// Same as `Voice`, with microphone capture diagnostics (device name and
+    /// stream errors) so empty or failed captures give accurate feedback.
+    VoiceCaptured {
+        rx: Receiver<Vec<u8>>,
+        status: Arc<crate::voice::CaptureStatus>,
+    },
 }
 
 struct Job {
@@ -256,7 +262,7 @@ fn run_task(
         (Some(name), None) => return Err(format!("找不到正在运行的 {name}")),
         (None, _) => "共享整个主屏幕".to_string(),
     };
-    let voice = matches!(request, Request::Voice(_));
+    let voice = matches!(request, Request::Voice(_) | Request::VoiceCaptured { .. });
     emit(UiEvent::Started {
         id,
         mode: mode_name(opts.mode).into(),
@@ -280,22 +286,15 @@ fn run_task(
     let mut text = match request {
         Request::Text(text) => Some(text),
         Request::Voice(rx) => {
-            status("Recording");
-            let recording = Instant::now();
-            loop {
-                if cancelled() {
-                    return Ok("已停止".into());
-                }
-                if recording.elapsed() >= budget.min(Duration::from_secs(120)) || audio.len() > 120 * 48_000 {
-                    return Err("录音超时，已取消。请按住说话，松开后发送。".into());
-                }
-                match rx.recv_timeout(Duration::from_millis(30)) {
-                    Ok(pcm) => audio.extend_from_slice(&pcm),
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break,
-                }
+            if collect_voice(id, opts.mode, budget, rx, None, emit, &mut cancelled, &mut audio)? {
+                return Ok("已停止".into());
             }
-            emit(UiEvent::VoiceEnded { id, mode: mode_name(opts.mode).into() });
+            None
+        }
+        Request::VoiceCaptured { rx, status } => {
+            if collect_voice(id, opts.mode, budget, rx, Some(status), emit, &mut cancelled, &mut audio)? {
+                return Ok("已停止".into());
+            }
             None
         }
     };
@@ -453,6 +452,77 @@ fn run_task(
     }
     seen.flush(&mut c, id, emit);
     outcome
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_voice(
+    id: u64,
+    mode: Mode,
+    budget: Duration,
+    rx: Receiver<Vec<u8>>,
+    capture: Option<Arc<crate::voice::CaptureStatus>>,
+    emit: &Emit,
+    cancelled: &mut impl FnMut() -> bool,
+    audio: &mut Vec<u8>,
+) -> Result<bool, String> {
+    emit(UiEvent::Label {
+        id,
+        label: "Recording".into(),
+        detail: None,
+    });
+    let recording = Instant::now();
+    loop {
+        if cancelled() {
+            return Ok(true);
+        }
+        if recording.elapsed() >= budget.min(Duration::from_secs(120)) || audio.len() > 120 * 48_000 {
+            return Err("录音超时，已取消。请按住说话，松开后发送。".into());
+        }
+        match rx.recv_timeout(Duration::from_millis(30)) {
+            Ok(pcm) => audio.extend_from_slice(&pcm),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let elapsed = recording.elapsed();
+    emit(UiEvent::VoiceEnded {
+        id,
+        mode: mode_name(mode).into(),
+    });
+    if cancelled() {
+        return Ok(true);
+    }
+    diagnose_captured_audio(audio, elapsed, capture.as_deref())?;
+    Ok(false)
+}
+
+fn diagnose_captured_audio(
+    audio: &[u8],
+    elapsed: Duration,
+    capture: Option<&crate::voice::CaptureStatus>,
+) -> Result<(), String> {
+    let dev = capture.and_then(|c| c.device());
+    let dev_hint = dev.as_deref().map(|d| format!("（当前设备：{d}）")).unwrap_or_default();
+    if let Some(err) = capture.and_then(|c| c.error()) {
+        return Err(format!("麦克风采集失败{dev_hint}：{err}"));
+    }
+    if audio.is_empty() {
+        if elapsed < Duration::from_millis(350) {
+            return Err("按住时间太短，没有录到声音：请持续按住「按住说话」按钮或按住快捷键，说完再松开。".into());
+        }
+        return Err(format!(
+            "麦克风没有采集到音频数据{dev_hint}：请检查 Windows 默认输入设备、麦克风权限或重新插拔麦克风。"
+        ));
+    }
+    if elapsed >= Duration::from_millis(350)
+        && audio.len() >= 2
+        && audio.chunks_exact(2).all(|b| b == [0, 0])
+    {
+        return Err(format!(
+            "麦克风采集到的全是静音{dev_hint}：请检查麦克风是否静音、Windows 默认输入设备是否选对，或在系统声音设置中测试麦克风。"
+        ));
+    }
+    Ok(())
 }
 
 /// Answers from the UI, read on the worker thread while the session asks.
@@ -614,5 +684,22 @@ mod tests {
         for t in ["打开Notepad++", "打开 Notepad ++", "不要打开记事本", "打开记事本文件", "打开记事本++", "打开notepad.exe.bat", "输入打开记事本"] {
             assert_eq!(notepad_request(t), None, "{t}");
         }
+    }
+
+    #[test]
+    fn diagnoses_empty_silent_and_errored_voice_captures() {
+        let st = crate::voice::CaptureStatus::new();
+        st.set_device("Rear Mic");
+        assert!(diagnose_captured_audio(&[], Duration::from_millis(80), Some(&st)).unwrap_err().contains("按住时间太短"));
+        let empty_long = diagnose_captured_audio(&[], Duration::from_millis(600), Some(&st)).unwrap_err();
+        assert!(empty_long.contains("Rear Mic") && empty_long.contains("没有采集到音频数据"), "{empty_long}");
+        let all_zero = vec![0u8; 4800];
+        let silent = diagnose_captured_audio(&all_zero, Duration::from_millis(600), Some(&st)).unwrap_err();
+        assert!(silent.contains("Rear Mic") && silent.contains("全是静音"), "{silent}");
+        st.set_error("device disconnected");
+        let stream_err = diagnose_captured_audio(&[], Duration::from_millis(80), Some(&st)).unwrap_err();
+        assert!(stream_err.contains("麦克风采集失败") && stream_err.contains("device disconnected"), "{stream_err}");
+        let sound = crate::voice::to_bytes(&[0, 120, -140, 80]);
+        assert!(diagnose_captured_audio(&sound, Duration::from_millis(600), None).is_ok());
     }
 }

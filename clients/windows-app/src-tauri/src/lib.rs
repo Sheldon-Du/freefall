@@ -364,6 +364,20 @@ fn speech_install(
         );
         match result {
             Ok(()) => {
+                // If speech was turned off or pointed at an unready local model,
+                // switch to the model the user just downloaded so voice works
+                // immediately after the brain restarts. ("auto" already picks it.)
+                if let Ok(mut guard) = st.settings.lock() {
+                    let switch = guard.stt == "off"
+                        || (guard.stt.starts_with("whisper:") && !speech::ready(&guard.stt));
+                    if switch {
+                        let mut next = guard.clone();
+                        next.stt = spec.clone();
+                        if next.save(&st.config_dir).is_ok() {
+                            *guard = next;
+                        }
+                    }
+                }
                 send(1.0, true, None);
                 // "auto" speech-to-text picks the new model at the next start.
                 restart_brain(&app);
@@ -447,7 +461,8 @@ fn start_talking(st: &AppState, mode: Option<String>, private: Option<String>) -
     let opts = task_options(st, mode, private)?;
     let (tx, rx) = std::sync::mpsc::channel();
     let recorder = voice::Recorder::start(tx)?;
-    let id = match st.agent.submit(Request::Voice(rx), opts) {
+    let status = recorder.status();
+    let id = match st.agent.submit(Request::VoiceCaptured { rx, status }, opts) {
         Ok(id) => id,
         Err(e) => {
             recorder.stop();
@@ -461,15 +476,17 @@ fn start_talking(st: &AppState, mode: Option<String>, private: Option<String>) -
 
 #[tauri::command]
 fn talk_stop(st: tauri::State<'_, AppState>) {
-    stop_talking(&st);
+    let _ = stop_talking(&st);
 }
 
-fn stop_talking(st: &AppState) {
+fn stop_talking(st: &AppState) -> bool {
     if let Ok(mut rec) = st.recorder.lock()
         && let Some(r) = rec.take()
     {
-        r.stop(); // closes the stream: the agent sends input.audio.end
+        r.stop(); // closes the stream: flushes trailing PCM and signals input.audio.end
+        return true;
     }
+    false
 }
 
 #[tauri::command]
@@ -705,8 +722,12 @@ fn on_agent_event(app: &AppHandle, ev: UiEvent) {
     }
     let Some(overlay) = app.get_webview_window("overlay") else { return };
     match &ev {
-        UiEvent::Started { .. } if show_overlay => {
+        // For voice tasks, wait until VoiceEnded before showing the fullscreen
+        // topmost overlay so it never interrupts pointer capture on the Hold to
+        // talk button while the user is speaking.
+        UiEvent::Started { voice: false, .. } | UiEvent::VoiceEnded { .. } if show_overlay => {
             fit_overlay(&overlay);
+            let _ = overlay.set_ignore_cursor_events(true);
             show_quietly(&overlay);
             let _ = overlay.set_ignore_cursor_events(true);
             let _ = app.emit_to("overlay", "overlay-reset", ());
@@ -782,6 +803,10 @@ fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, pressed: bool) {
         toggle_panel(app);
     } else if Some(*shortcut) == talk {
         if pressed {
+            // Ignore key-repeat / duplicate Pressed events while already recording.
+            if st.recorder.lock().is_ok_and(|r| r.is_some()) {
+                return;
+            }
             // The panel's current mode and shared app, as the UI last set them.
             let (mode, private) = st.choice.lock().map(|c| c.clone()).unwrap_or((None, None));
             match start_talking(&st, mode, private) {
@@ -792,8 +817,7 @@ fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, pressed: bool) {
                     let _ = app.emit("toast", e);
                 }
             }
-        } else {
-            stop_talking(&st);
+        } else if stop_talking(&st) {
             let _ = app.emit_to("main", "talk-shortcut", false);
         }
     }

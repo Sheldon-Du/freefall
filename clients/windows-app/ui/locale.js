@@ -34,12 +34,22 @@ const ui = (() => {
     ["接管", "Drive"], ["后台", "Background"],
     ["上一个任务还在进行，先停止它", "Stop the current task first."],
     ["录音超时，已取消。请按住说话，松开后发送。", "Recording timed out. Hold to talk and release to send."],
+    ["按住时间太短，没有录到声音：请持续按住「按住说话」按钮或按住快捷键，说完再松开。", "Hold the talk button or shortcut longer while speaking, then release to send."],
+    ["audio_empty: No audio: hold the talk keys", "No audio captured — hold the talk button or shortcut while speaking."],
+    ["audio_busy: Still transcribing, try again", "Still transcribing the previous recording. Try again."],
+    ["audio: No speech heard", "No speech detected in the recording."],
     ["没有获取到首帧，请检查共享范围和目标窗口是否可见，再试一次。", "No frame captured. Check the selected scope and window visibility."],
     ["大脑在 15 秒内没有接收任务。请点击右上角状态，查看日志并重启大脑。", "No acknowledgement after 15 seconds. Open the status menu to check logs and restart."],
     ["模型 20 秒没有回应：本机大模型看一张截图可能要几十秒，请稍等；一直没反应就点右上角“就绪”看大脑日志。", "No reply after 20 seconds. Local models can take longer. Open the status menu to view logs."],
   ]);
   function message(s) {
-    if (!s || language === "zh-CN") return s;
+    if (!s) return s;
+    if (language === "zh-CN") {
+      if (s === "audio_empty: No audio: hold the talk keys") return "没有录到声音（请持续按住说话按钮或快捷键）";
+      if (s === "audio_busy: Still transcribing, try again") return "上一条语音还在识别中，请稍后再试";
+      if (s === "audio: No speech heard") return "录到了声音，但没有听出人声";
+      return s;
+    }
     if (language === "zh-TW") {
       if (traditionalChinese.has(s)) return traditionalChinese.get(s);
       if (s.startsWith("LocModel 里正在运行的模型不能看图")) {
@@ -55,10 +65,28 @@ const ui = (() => {
         .replace(/^启动系统记事本失败：/, "啟動系統記事本失敗 · ")
         .replace(/^打开麦克风失败: /, "開啟麥克風失敗 · ")
         .replace(/^麦克风: /, "麥克風 · ")
+        .replace(/^麦克风采集失败（当前设备：(.+)）：/, "麥克風擷取失敗（目前裝置：$1）：")
+        .replace(/^麦克风采集失败：/, "麥克風擷取失敗：")
+        .replace(/^麦克风没有采集到音频数据（当前设备：(.+)）：请检查 Windows 默认输入设备、麦克风权限或重新插拔麦克风。$/, "麥克風未擷取到音訊資料（目前裝置：$1）：請檢查 Windows 預設輸入裝置、麥克風權限或重新插拔麥克風。")
+        .replace(/^麦克风没有采集到音频数据：请检查 Windows 默认输入设备、麦克风权限或重新插拔麦克风。$/, "麥克風未擷取到音訊資料：請檢查 Windows 預設輸入裝置、麥克風權限或重新插拔麥克風。")
+        .replace(/^麦克风采集到的全是静音（当前设备：(.+)）：请检查麦克风是否静音、Windows 默认输入设备是否选对，或在系统声音设置中测试麦克风。$/, "麥克風擷取到的全是靜音（目前裝置：$1）：請檢查麥克風是否靜音、Windows 預設輸入裝置是否正確，或在系統音效設定中測試麥克風。")
+        .replace(/^麦克风采集到的全是静音：请检查麦克风是否静音、Windows 默认输入设备是否选对，或在系统声音设置中测试麦克风。$/, "麥克風擷取到的全是靜音：請檢查麥克風是否靜音、Windows 預設輸入裝置是否正確，或在系統音效設定中測試麥克風。")
         .replace(/^凭据管理器拒绝保存 (.+)，本次运行有效$/, "認證管理員無法儲存 $1，僅本次執行有效");
     }
     if (s.startsWith("LocModel 里正在运行的模型不能看图")) return "Choose a vision model in LocModel and load its vision component (mmproj).";
-    return messages.get(s) || s.replace(/^大脑没有运行：/, "Engine offline · ").replace("在设置里保存一次可重新启动", "Save in Settings to restart").replace(/^找不到正在运行的 /, "App not running · ").replace(/^只共享 (.+) 的窗口$/, "Only $1").replace(/^超过 (\d+) 秒，任务已结束$/, "Time limit reached ($1 s)").replace(/^已松开: /, "Released: ");
+    return messages.get(s) || s
+      .replace(/^大脑没有运行：/, "Engine offline · ")
+      .replace("在设置里保存一次可重新启动", "Save in Settings to restart")
+      .replace(/^找不到正在运行的 /, "App not running · ")
+      .replace(/^只共享 (.+) 的窗口$/, "Only $1")
+      .replace(/^超过 (\d+) 秒，任务已结束$/, "Time limit reached ($1 s)")
+      .replace(/^已松开: /, "Released: ")
+      .replace(/^麦克风采集失败（当前设备：(.+)）：/, "Microphone capture failed ($1): ")
+      .replace(/^麦克风采集失败：/, "Microphone capture failed: ")
+      .replace(/^麦克风没有采集到音频数据（当前设备：(.+)）：.+$/, "No audio received from microphone ($1). Check your Windows default input device and microphone permissions.")
+      .replace(/^麦克风没有采集到音频数据：.+$/, "No audio received from microphone. Check your Windows default input device and microphone permissions.")
+      .replace(/^麦克风采集到的全是静音（当前设备：(.+)）：.+$/, "Microphone captured only silence ($1). Check if the microphone is muted or wrong input device is selected.")
+      .replace(/^麦克风采集到的全是静音：.+$/, "Microphone captured only silence. Check if the microphone is muted or wrong input device is selected.");
   }
   const dark = () => theme === "dark" || (theme === "system" && system.matches);
   function paint() {

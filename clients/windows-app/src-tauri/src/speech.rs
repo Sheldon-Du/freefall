@@ -55,8 +55,22 @@ pub fn models_root() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("FREEFALL_MODELS_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(d));
     }
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-    Some(PathBuf::from(home).join(".freefall").join("models"))
+    let home = if cfg!(windows) {
+        std::env::var_os("USERPROFILE")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                let drive = std::env::var_os("HOMEDRIVE")?;
+                let path = std::env::var_os("HOMEPATH")?;
+                let mut full = PathBuf::from(drive);
+                full.push(path);
+                Some(full)
+            })
+            .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from))
+    } else {
+        std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
+    }?;
+    Some(home.join(".freefall").join("models"))
 }
 
 /// Every file there with its exact size (the brain checked the hashes).

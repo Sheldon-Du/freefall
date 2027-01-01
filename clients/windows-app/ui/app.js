@@ -377,6 +377,35 @@ async function talkStop() {
   }
 }
 
+function voiceFailureNote(reason) {
+  const text = String(reason || "");
+  if (/^audio_empty\b|no audio:\s*hold the talk keys/i.test(text)) {
+    return tr(
+      "没有录到声音：请持续按住「按住说话」按钮或按住说话快捷键说完再松开；如果一直录不到，请检查 Windows 默认麦克风、静音开关和麦克风隐私权限。",
+      "No audio was captured. Hold the talk button or shortcut while speaking, and check your Windows default microphone and privacy permissions."
+    );
+  }
+  if (/^audio_busy\b|still transcribing/i.test(text)) {
+    return tr("上一条语音还在识别中，请稍后再试。", "Still transcribing the previous recording. Try again in a moment.");
+  }
+  if (/no speech heard/i.test(text)) {
+    return tr(
+      "录到了声音但没有听出人声：请靠近麦克风重试，或在 Windows 声音设置中检查默认输入设备和麦克风音量。",
+      "Audio was captured, but no speech was detected. Speak closer to the microphone or check your Windows input device and volume."
+    );
+  }
+  if (/over \d+\s*s|too long/i.test(text)) {
+    return tr("单次语音太长，请分段说，或直接输入文字。", "That recording was too long. Say it in shorter parts, or type it.");
+  }
+  if (/no key for .*speech|no speech key|voice is off|pick a speech model|not downloaded|speech model not ready|no local whisper server|not part of this brain|on-device speech needs python|unknown stt|push to talk is off|missing_stt_key/i.test(text)) {
+    return tr(
+      "语音识别还没配置好：打开 设置 → 语音，下载一个“本机离线语音模型”（免费、不联网），或填一个 OpenAI / DeepSeek Key。",
+      "Set up transcription in Settings → Voice."
+    );
+  }
+  return null;
+}
+
 function onAgent(ev) {
   switch (ev.kind) {
     case "started":
@@ -420,8 +449,9 @@ function onAgent(ev) {
       setBusy(false);
       resetMic();
       addItem("end" + (ev.ok ? "" : " bad"), `— ${ui.message(ev.reason)} —`);
-      if (!ev.ok && /^audio|speech|whisper|transcri/i.test(ev.reason)) {
-        addItem("note", tr("语音识别还没配置好：打开 设置 → 语音，下载一个“本机离线语音模型”（免费、不联网），或填一个 OpenAI / DeepSeek Key。", "Set up transcription in Settings → Voice."));
+      if (!ev.ok) {
+        const hint = voiceFailureNote(ev.reason);
+        if (hint) addItem("note", hint);
       }
       break;
   }
@@ -556,6 +586,14 @@ function onSpeechProgress(p) {
     tr("语音模型已安装，大脑正在重启。", "Speech model installed. Restarting the engine.");
   toast($("speechHint").textContent);
   loadSpeech();
+  if (!p.error) {
+    refresh().then(() => {
+      if (!$("viewSettings").classList.contains("hidden") && state?.settings) {
+        $("stt").value = [...$("stt").options].some((o) => o.value === state.settings.stt) ? state.settings.stt : "auto";
+        renderKeys();
+      }
+    }).catch(() => {});
+  }
 }
 
 async function saveSettings() {
@@ -650,12 +688,26 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
   });
   const mic = $("mic");
+  let activeMicPointer = null;
+  const finishMicPointer = (pointerId) => {
+    if (activeMicPointer === null || (pointerId !== null && pointerId !== activeMicPointer)) return;
+    activeMicPointer = null;
+    talkStop();
+  };
   mic.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || !e.isPrimary || busy) return;
-    mic.setPointerCapture(e.pointerId);
+    activeMicPointer = e.pointerId;
+    try { mic.setPointerCapture(e.pointerId); } catch (_) {}
     talkStart();
   });
-  mic.addEventListener("lostpointercapture", talkStop);
+  window.addEventListener("pointerup", (e) => finishMicPointer(e.pointerId));
+  window.addEventListener("pointercancel", (e) => finishMicPointer(e.pointerId));
+  mic.addEventListener("lostpointercapture", (e) => {
+    // Only stop when the primary button is actually released; ignore spurious
+    // capture loss from window z-order updates while the user is still holding.
+    if ((e.buttons & 1) === 0) finishMicPointer(e.pointerId);
+  });
+  window.addEventListener("blur", () => finishMicPointer(null));
   $("tabSettings").onclick = () => show($("viewSettings").classList.contains("hidden") ? "settings" : "task");
   $("backTask").onclick = () => show("task");
   $("saveSettings").onclick = saveSettings;
